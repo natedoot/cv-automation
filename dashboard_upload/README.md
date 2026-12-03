@@ -21,7 +21,7 @@ pip install requests rich urllib3
 Run the ANTA validation playbook to produce a markdown report:
 
 ```bash
-ansible-playbook DC1/playbooks/validate.yml -i DC1/act-inventory.yml
+anta nrfu md-report --md-output dashboard_upload/report.md
 ```
 
 This creates the report at `DC1/anta/reports/anta_report.md`.
@@ -29,27 +29,51 @@ This creates the report at `DC1/anta/reports/anta_report.md`.
 ### 2. Create a new dashboard
 
 ```bash
-python DC1/playbooks/upload_dashboard.py \
-  --file DC1/anta/reports/anta_report.md \
-  --dashboard-name "DC1 ANTA Tests"
+python dashboard_upload/upload_dashboard.py \
+  --file dashboard_upload/report.md \
+  --dashboard-name "ANTA Tests"
 ```
 
-The script prints the new dashboard ID:
+The script creates the dashboard and saves the ID to `.dashboard-state.json`:
 
 ```
 Loaded anta_report.md (40339 chars)
 Dashboard updated: DC1 ANTA Tests at 2026-12-03 15:20:56
 Dashboard ID: cae3ebe9-0d8e-46ca-8d0b-00f5273f960d
-Save this ID to update the same dashboard next time.
+Saved to .dashboard-state.json -- next run with the same --dashboard-name will update this dashboard.
 ```
 
-### 3. Update an existing dashboard
+### 3. Update with new results
+
+Just run the same command again. The script looks up the dashboard ID by name automatically:
 
 ```bash
-python DC1/playbooks/upload_dashboard.py \
-  --file DC1/anta/reports/anta_report.md \
-  --dashboard-id 7f358b6e-361f-4708-9e2a-f2279c26a786 \
-  --dashboard-name "DC1 ANTA Tests"
+python dashboard_upload/upload_dashboard.py \
+  --file dashboard_upload/report.md \
+  --dashboard-name "ANTA Tests"
+```
+
+```
+Loaded anta_report.md (40339 chars)
+Found tracked dashboard for "DC1 ANTA Tests" -> cae3ebe9-0d8e-46ca-8d0b-00f5273f960d
+Dashboard updated: DC1 ANTA Tests at 2026-12-03 15:21:03
+```
+
+You can also pass `--dashboard-id` explicitly to override the lookup.
+
+### 4. List tracked dashboards
+
+```bash
+python DC1/playbooks/upload_dashboard.py --list
+```
+
+```
+Tracked dashboards (.dashboard-state.json):
+
+  DC1 ANTA Tests
+    ID:      cae3ebe9-0d8e-46ca-8d0b-00f5273f960d
+    Host:    https://www.cv-prod-us-4.arista.io
+    Updated: 2026-12-03T15:20:56.017961
 ```
 
 ## Arguments
@@ -57,7 +81,8 @@ python DC1/playbooks/upload_dashboard.py \
 | Argument | Required | Description |
 |---|---|---|
 | `--file` | Yes | Markdown file to upload. Relative paths resolve from the script's directory. |
-| `--dashboard-id` | No | UUID of the dashboard to update. Omit to create a new dashboard. |
+| `--list` | No | List all tracked dashboards and exit. |
+| `--dashboard-id` | No | UUID of the dashboard to update. Omit to auto-lookup by name or create new. |
 | `--dashboard-name` | No | Name displayed at the top of the dashboard. |
 | `--host` | No | CVaaS base URL. |
 | `--token` | No | Service account token or path to a token file. |
@@ -87,31 +112,11 @@ Use environment variables so no token files or flags are needed:
 export CVAAS_TOKEN="<your-service-account-token>"
 export CVAAS_HOST="https://www.cv-prod-us-4.arista.io"
 
-python DC1/playbooks/upload_dashboard.py \
-  --file DC1/anta/reports/anta_report.md \
+python dashboard_upload/upload_dashboard.py \
+  --file dashboard_upload/report.md \
   --dashboard-id 7f358b6e-361f-4708-9e2a-f2279c26a786 \
   --dashboard-name "DC1 ANTA Tests"
 ```
-
-## Makefile Integration
-
-The repo Makefile includes targets that chain build, deploy, validate, and upload:
-
-```bash
-# Full pipeline: build configs, deploy, run ANTA tests, upload report
-make build-deploy-validate-dc1
-
-# Upload only
-make anta-dc1-upload
-```
-
-## Dashboard IDs
-
-| DC | Dashboard ID | Name |
-|---|---|---|
-| DC1 | `7f358b6e-361f-4708-9e2a-f2279c26a786` | DC1 ANTA Tests |
-| DC2 | `a35f5d8b-08ee-4eca-96e2-5314b7010aa6` | DC2 ANTA Tests |
-| DC3 | `a35f5d8b-08ee-4eca-96e2-5314b7010aa6` | DC3 ANTA Tests |
 
 ## How It Works
 
@@ -131,7 +136,6 @@ POST /api/resources/dashboard/v1/DashboardConfig
 The `--file` argument resolves relative to the script's directory, not your current working directory. This means you can run the script from anywhere:
 
 ```bash
-# Both of these work from the repo root:
-python DC1/playbooks/upload_dashboard.py --file report.md
-python DC1/playbooks/upload_dashboard.py --file ../anta/reports/anta_report.md
+# from the repo root:
+python dashboard_upload/upload_dashboard.py --file dashboard_upload/report.md
 ```

@@ -37,6 +37,7 @@ console = Console()
 SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_HOST = "https://www.cv-prod-us-4.arista.io"
 DEFAULT_TOKEN_FILE = "cvaas-service.tok"
+STATE_FILE = SCRIPT_DIR / ".dashboard-state.json"
 
 READONLY_FIELDS = {
     "createdAt", "createdBy", "metaData",
@@ -46,6 +47,51 @@ READONLY_FIELDS = {
 }
 
 API_BASE = "/api/resources/dashboard/v1/DashboardConfig"
+
+
+def load_state():
+    """Load the dashboard state file."""
+    if STATE_FILE.is_file():
+        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    return {}
+
+
+def save_state(state):
+    """Write the dashboard state file."""
+    STATE_FILE.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+
+
+def save_dashboard_id(name, dashboard_id, host):
+    """Record a dashboard name -> id mapping in the state file."""
+    state = load_state()
+    state[name] = {"dashboard_id": dashboard_id, "host": host, "updated_at": datetime.now().isoformat()}
+    save_state(state)
+
+
+def lookup_dashboard_id(name):
+    """Look up a dashboard ID by name from the state file."""
+    state = load_state()
+    entry = state.get(name)
+    if entry:
+        return entry["dashboard_id"]
+    return None
+
+
+def list_dashboards():
+    """Print all tracked dashboards."""
+    state = load_state()
+    if not state:
+        console.print("[dim]No tracked dashboards. Create one with --dashboard-name.[/]")
+        return
+    console.print(f"[bold]Tracked dashboards[/] ({STATE_FILE.name}):\n")
+    for name, entry in state.items():
+        did = entry["dashboard_id"]
+        updated = entry.get("updated_at", "unknown")
+        host = entry.get("host", "unknown")
+        console.print(f"  [cyan]{name}[/]")
+        console.print(f"    ID:      {did}")
+        console.print(f"    Host:    {host}")
+        console.print(f"    Updated: {updated}\n")
 
 
 def resolve_path(path_str):
@@ -164,6 +210,9 @@ def update_dashboard(md_text, dashboard_id, dashboard_name, host, headers, verif
     resp = api_post(host, cfg, headers, verify_ssl)
     log_result(resp, dashboard_name or dashboard_id, verbose)
 
+    if resp.status_code == 200 and dashboard_name:
+        save_dashboard_id(dashboard_name, dashboard_id, host)
+
 
 def create_dashboard(md_text, dashboard_name, host, headers, verify_ssl, verbose):
     """Create a new dashboard with a single text widget."""
@@ -181,8 +230,10 @@ def create_dashboard(md_text, dashboard_name, host, headers, verify_ssl, verbose
     log_result(resp, dashboard_name or "New Dashboard", verbose)
 
     if resp.status_code == 200:
+        name = dashboard_name or "ANTA Report"
+        save_dashboard_id(name, dashboard_id, host)
         console.print(f"[cyan]Dashboard ID: {dashboard_id}[/]")
-        console.print("[dim]Save this ID to update the same dashboard next time.[/]")
+        console.print(f"[dim]Saved to {STATE_FILE.name} -- next run with the same --dashboard-name will update this dashboard.[/]")
 
 
 def log_result(resp, label, verbose):
@@ -209,7 +260,8 @@ examples:
   CVAAS_TOKEN=<token> %(prog)s --file report.md --dashboard-name "ANTA Report"
         """,
     )
-    parser.add_argument("--file", required=True, help="Markdown file to upload (resolved relative to script directory).")
+    parser.add_argument("--file", default=None, help="Markdown file to upload (resolved relative to script directory).")
+    parser.add_argument("--list", action="store_true", help="List all tracked dashboards and exit.")
     parser.add_argument("--dashboard-id", default=None, help="Dashboard ID to update. Omit to create a new dashboard.")
     parser.add_argument("--dashboard-name", default=None, help="Name shown at the top of the dashboard.")
     parser.add_argument("--host", default=None, help=f"CVaaS base URL (env: CVAAS_HOST, default: {DEFAULT_HOST}).")
@@ -219,6 +271,13 @@ examples:
     parser.add_argument("--verbose", action="store_true", help="Print the full API response.")
 
     args = parser.parse_args()
+
+    if args.list:
+        list_dashboards()
+        sys.exit(0)
+
+    if not args.file:
+        parser.error("--file is required (unless using --list)")
 
     token = resolve_token(args.token)
     if not token:
@@ -242,8 +301,14 @@ examples:
         "Accept": "application/json",
     }
 
-    if args.dashboard_id:
-        update_dashboard(md_text, args.dashboard_id, args.dashboard_name, host, headers, verify_ssl, args.full_width, args.verbose)
+    dashboard_id = args.dashboard_id
+    if not dashboard_id and args.dashboard_name:
+        dashboard_id = lookup_dashboard_id(args.dashboard_name)
+        if dashboard_id:
+            console.print(f"[dim]Found tracked dashboard for \"{args.dashboard_name}\" -> {dashboard_id}[/]")
+
+    if dashboard_id:
+        update_dashboard(md_text, dashboard_id, args.dashboard_name, host, headers, verify_ssl, args.full_width, args.verbose)
     else:
         create_dashboard(md_text, args.dashboard_name, host, headers, verify_ssl, args.verbose)
 

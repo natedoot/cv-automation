@@ -1,3 +1,5 @@
 # Ignore any file or directory containing "tok" in its name
 **tok**
 venv/
+# Dashboard upload state files
+**/.dashboard-state.json
